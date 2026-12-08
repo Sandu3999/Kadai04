@@ -1,0 +1,1025 @@
+<!doctype html>
+<html lang="ja">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ガソリンスタンド・ドライブ</title>
+  <script src="https://aframe.io/releases/1.7.1/aframe.min.js"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      color: #f4f7fb;
+      background: #182738;
+      font: 15px system-ui, sans-serif;
+    }
+
+    .panel {
+      position: fixed;
+      z-index: 2;
+      top: 12px;
+      left: 12px;
+      width: min(215px, calc(100% - 24px));
+      display: grid;
+      grid-template-columns: 1fr auto;
+      align-items: center;
+      gap: 7px 10px;
+      padding: 8px 10px;
+      background: #162536ed;
+      border: 1px solid #ffffff2e;
+      border-radius: 10px;
+    }
+
+    #score {
+      margin: 0;
+      color: #ffdb79;
+      font-size: 15px;
+      font-weight: 750;
+    }
+
+    #status {
+      grid-column: 1 / -1;
+      margin: 0;
+      font-size: 12px;
+    }
+
+    .panel-controls {
+      display: flex;
+      gap: 4px;
+    }
+
+    #reset {
+      width: 30px;
+      height: 26px;
+      padding: 0;
+      line-height: 1;
+    }
+
+    #camera-mode {
+      min-width: 57px;
+      height: 26px;
+      padding: 0 5px;
+      font-size: 11px;
+      white-space: nowrap;
+    }
+
+    .fuel-row {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+    }
+
+    #fuel-gauge {
+      flex: 1;
+      min-width: 25px;
+      height: 8px;
+      accent-color: #86eadc;
+    }
+
+    #fuel-value {
+      min-width: 4ch;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .actions {
+      position: fixed;
+      z-index: 2;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      gap: 6px;
+      pointer-events: none;
+    }
+
+    .actions button {
+      pointer-events: auto;
+      background: #162536f2;
+    }
+
+    .actions kbd {
+      display: inline-block;
+      margin-right: 5px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: #132c33;
+      background: #a1efe1;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    #drive-status {
+      margin: 0;
+      padding: 5px 9px;
+      border-radius: 6px;
+      background: #162536f2;
+      color: #c1f5ec;
+      font-size: 13px;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    canvas.a-canvas.avatar-hover:hover {
+      cursor: pointer;
+    }
+
+    button {
+      border: 1px solid #8595a7;
+      border-radius: 8px;
+      background: #293d53;
+      color: white;
+      padding: 6px 11px;
+      font: inherit;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      opacity: .55;
+      cursor: default;
+    }
+
+    button:focus-visible {
+      outline: 2px solid #ffdb79;
+      outline-offset: 3px;
+    }
+
+    .pad {
+      display: none;
+      position: fixed;
+      z-index: 2;
+      bottom: 18px;
+      left: 18px;
+      gap: 4px;
+      grid-template-columns: repeat(3, 46px);
+      touch-action: none;
+    }
+
+    .pad button {
+      min-height: 44px;
+      padding: 0;
+      font-size: 20px;
+      touch-action: none;
+    }
+
+    .up {
+      grid-column: 2;
+    }
+
+    .left {
+      grid-column: 1;
+    }
+
+    @media (pointer: coarse) {
+      .pad {
+        display: grid;
+      }
+
+      .actions {
+        bottom: 112px;
+      }
+
+      .actions kbd {
+        display: none;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <section class="panel" aria-label="ゲーム情報">
+    <p id="score">コイン 0 / 3</p>
+    <div class="panel-controls">
+      <button id="camera-mode" type="button" title="視点切替 (V)" aria-label="視点を切り替える。現在は三人称視点" aria-keyshortcuts="V"
+        disabled>3人称</button>
+      <button id="reset" type="button" title="最初から" aria-label="最初から" disabled>↻</button>
+    </div>
+    <div class="fuel-row">
+      <label for="fuel-gauge">燃料</label>
+      <progress id="fuel-gauge" max="100" value="65"></progress>
+      <span id="fuel-value">65%</span>
+    </div>
+    <p id="status" role="status">読み込み中…</p>
+  </section>
+  <div class="actions">
+    <p id="drive-status" role="status" hidden></p>
+    <button id="vehicle" type="button" hidden disabled><kbd>E</kbd><span id="vehicle-label">乗る</span></button>
+    <button id="refuel" type="button" hidden disabled><kbd>F</kbd>給油</button>
+  </div>
+  <div class="pad" aria-label="移動ボタン">
+    <button type="button" class="up" data-code="ArrowUp" aria-label="前へ">↑</button>
+    <button type="button" class="left" data-code="ArrowLeft" aria-label="左へ">←</button>
+    <button type="button" data-code="ArrowDown" aria-label="後ろへ">↓</button>
+    <button type="button" data-code="ArrowRight" aria-label="右へ">→</button>
+  </div>
+  <script>
+    if (window.AFRAME) {
+      // Bounds measured from the imported model in world coordinates.
+      const stationObstacles = [
+        [-13.55, -4.15, -25.15, -23.05], // plants, with room to turn along the curb
+        [-.48, 2.55, -25.15, -23.05],
+        [-9.82, -7.77, -21.10, -19.98],  // truck at the entrance
+        [-13.64, -12.87, -26.76, -25.99],
+        [-12.08, -11.48, -31.96, -27.34], // west pumps and canopy columns
+        [-6.78, -6.20, -31.96, -27.34],   // east pumps and canopy columns
+        [-6.18, -5.06, -28.94, -26.85],   // parked car beside the pumps
+        [.57, 2.81, -29.55, -25.55],      // shop walls
+        [-.25, 1.84, -31.22, -30.10],
+        [-13.61, -7.84, -36.24, -33.16],
+        [-6, -2.08, -35.98, -33.48],
+        [-.33, 1.90, -36.41, -33.99]
+      ];
+
+      AFRAME.registerComponent('coin-hunt', {
+        init() {
+          const scene = this.el;
+          scene.setAttribute('keyboard-shortcuts', 'enterVR: false');
+          this.player = scene.querySelector('#player');
+          this.camera = scene.querySelector('#view');
+          this.avatar = scene.querySelector('#avatar').object3D;
+          this.hoodie = scene.querySelector('#hoodie');
+          this.coins = Array.from(scene.querySelectorAll('.coin'));
+          this.cars = Array.from(scene.querySelectorAll('.traffic-car'), car => car.object3D);
+          this.westbound = scene.querySelector('#westbound').object3D;
+          this.car = scene.querySelector('#player-car').object3D;
+          this.traffic = [...this.cars, this.westbound];
+          this.driveMarker = scene.querySelector('#drive-marker').object3D;
+          this.vehicleButton = document.querySelector('#vehicle');
+          this.vehicleLabel = document.querySelector('#vehicle-label');
+          this.refuelButton = document.querySelector('#refuel');
+          this.fuelGauge = document.querySelector('#fuel-gauge');
+          this.fuelValue = document.querySelector('#fuel-value');
+          this.pumpBays = Array.from(scene.querySelectorAll('.pump-bay'));
+          this.driveStatus = document.querySelector('#drive-status');
+          this.signalLamps = Array.from(scene.querySelectorAll('.signal-lamp'));
+          this.signalColors = ['#ff4d74', '#ffbe49', '#50ffc0'];
+          this.signalLight = scene.querySelector('#signal-glow');
+          this.hud = scene.querySelector('#vr-score');
+          const badge = document.createElement('canvas');
+          badge.width = 384;
+          badge.height = 96;
+          this.badgeContext = badge.getContext('2d');
+          this.badgeTexture = new AFRAME.THREE.CanvasTexture(badge);
+          this.badgeTexture.colorSpace = AFRAME.THREE.SRGBColorSpace;
+          this.hud.setObject3D('mesh', new AFRAME.THREE.Mesh(
+            new AFRAME.THREE.PlaneGeometry(0.68, 0.17),
+            new AFRAME.THREE.MeshBasicMaterial({ map: this.badgeTexture })
+          ));
+          this.keys = new Set();
+          this.touchKeys = new Set();
+          this.forward = new AFRAME.THREE.Vector3();
+          this.cameraOffset = new AFRAME.THREE.Vector3();
+          this.ready = false;
+          this.firstPerson = false;
+          this.preferredFirstPerson = false;
+          this.inVR = false;
+          this.cameraModeButton = document.querySelector('#camera-mode');
+          this.resetButton = document.querySelector('#reset');
+
+          const movementKeys = new Set([
+            'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight'
+          ]);
+          window.addEventListener('keydown', (event) => {
+            if (event.code === 'KeyE' && !event.repeat) this.toggleVehicle();
+            if (event.code === 'KeyF' && !event.repeat) this.startRefueling();
+            if (event.code === 'KeyV' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
+              this.toggleView();
+            }
+            if (!movementKeys.has(event.code) && !(event.code === 'Space' && this.driving)) return;
+            event.preventDefault();
+            this.keys.add(event.code);
+          });
+          window.addEventListener('keyup', (event) => this.keys.delete(event.code));
+          window.addEventListener('blur', () => {
+            this.keys.clear();
+            this.touchKeys.clear();
+          });
+
+          for (const button of document.querySelectorAll('[data-code]')) {
+            const code = button.dataset.code;
+            button.addEventListener('pointerdown', (event) => {
+              button.setPointerCapture(event.pointerId);
+              this.touchKeys.add(code);
+            });
+            button.addEventListener('lostpointercapture', () => this.touchKeys.delete(code));
+          }
+
+          this.vehicleButton.addEventListener('click', () => this.toggleVehicle());
+          this.refuelButton.addEventListener('click', () => this.startRefueling());
+          this.cameraModeButton.addEventListener('click', () => this.toggleView());
+          this.resetButton.addEventListener('click', () => this.reset());
+          scene.addEventListener('enter-vr', () => {
+            this.inVR = scene.is('vr-mode');
+            if (this.ready) this.setView(this.inVR || this.preferredFirstPerson);
+          });
+          scene.addEventListener('exit-vr', () => {
+            this.inVR = false;
+            if (this.ready) this.setView(this.preferredFirstPerson);
+          });
+          const loadModel = (entity, asset) => new Promise((resolve, reject) => {
+            entity.addEventListener('model-loaded', resolve, { once: true });
+            entity.addEventListener('model-error', reject, { once: true });
+            const filename = asset.replace(/^#/, '').replace(/-glb$/, '.glb');
+            entity.setAttribute('gltf-model', 'url(assets/' + filename + ')');
+          });
+          Promise.all([
+            loadModel(scene.querySelector('#roadside'), '#road-glb'),
+            loadModel(scene.querySelector('#gas-station'), '#station-glb'),
+            loadModel(this.hoodie, '#hoodie-glb'),
+            ...Array.from(scene.querySelectorAll('[data-vehicle]'), async entity => {
+              const { vehicle, length } = entity.dataset;
+              await loadModel(entity, '#' + vehicle + '-glb');
+              this.prepareVehicle(entity, Number(length));
+            })
+          ]).then(() => {
+            this.prepareAvatar();
+            this.bindGreeting();
+            this.ready = true;
+            this.resetButton.disabled = false;
+            this.reset();
+          }).catch(() => {
+            document.querySelector('#status').textContent = '3Dマップを読み込めませんでした。';
+          });
+        },
+
+        prepareVehicle(entity, length) {
+          const model = entity.getObject3D('mesh');
+          const bounds = new AFRAME.THREE.Box3().setFromObject(model.clone());
+          const center = bounds.getCenter(new AFRAME.THREE.Vector3());
+          const scale = length / (bounds.max.z - bounds.min.z);
+          model.scale.setScalar(scale);
+          model.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale);
+          const dimensions = entity.parentEl.object3D.userData;
+          dimensions.halfLength = length / 2;
+          dimensions.halfWidth = (bounds.max.x - bounds.min.x) * scale / 2;
+        },
+
+        prepareAvatar() {
+          const three = AFRAME.THREE;
+          const model = this.hoodie.getObject3D('mesh');
+          const bounds = new three.Box3().setFromObject(model, true);
+          const scale = 1.64 / (bounds.max.y - bounds.min.y);
+          this.hoodie.object3D.scale.setScalar(scale);
+          this.hoodie.object3D.position.y = -bounds.min.y * scale;
+          this.avatarMixer = new three.AnimationMixer(model);
+          this.avatarActions = {};
+          for (const name of ['Idle', 'Walk', 'Wave']) {
+            this.avatarActions[name] = this.avatarMixer.clipAction(
+              three.AnimationClip.findByName(model.animations, 'CharacterArmature|' + name));
+          }
+          const wave = this.avatarActions.Wave;
+          wave.setLoop(three.LoopOnce, 1);
+          wave.clampWhenFinished = true;
+          this.avatarMixer.addEventListener('finished', event => {
+            if (event.action === wave) this.waving = false;
+          });
+          this.headBone = model.getObjectByName('Head');
+          this.headPosition = new three.Vector3();
+          this.headRaycaster = new three.Raycaster();
+          this.pointerPosition = new three.Vector2();
+          this.animateAvatar(false, 0);
+        },
+
+        bindGreeting() {
+          const canvas = this.el.canvas;
+          let pressedHead = null;
+          canvas.addEventListener('pointerdown', event => {
+            pressedHead = event.button === 0 && this.pointerHitsHead(event)
+              ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
+          });
+          canvas.addEventListener('pointermove', event => {
+            canvas.classList.toggle('avatar-hover', !event.buttons && this.pointerHitsHead(event));
+            if (pressedHead &&
+              Math.hypot(event.clientX - pressedHead.x, event.clientY - pressedHead.y) > 8) pressedHead = null;
+          });
+          canvas.addEventListener('pointerup', event => {
+            const press = pressedHead;
+            pressedHead = null;
+            if (!press || press.id !== event.pointerId ||
+              Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8 ||
+              !this.pointerHitsHead(event) || this.waving) return;
+            const { x, z } = this.headRaycaster.ray.direction;
+            this.avatar.rotation.y = Math.atan2(x, z);
+            this.waving = true;
+            this.animateAvatar(false, 0);
+            this.playHello();
+          });
+          const clearPointer = () => {
+            pressedHead = null;
+            canvas.classList.remove('avatar-hover');
+          };
+          canvas.addEventListener('pointercancel', clearPointer);
+          canvas.addEventListener('pointerleave', clearPointer);
+        },
+
+        pointerHitsHead(event) {
+          if (!this.ready || !this.avatar.visible || !this.headBone) return false;
+          const rect = this.el.canvas.getBoundingClientRect();
+          this.pointerPosition.set(
+            (event.clientX - rect.left) * 2 / rect.width - 1,
+            1 - (event.clientY - rect.top) * 2 / rect.height
+          );
+          this.headRaycaster.setFromCamera(this.pointerPosition, this.el.camera);
+          this.headBone.getWorldPosition(this.headPosition);
+          this.headPosition.y += .095;
+          return this.headRaycaster.ray.distanceSqToPoint(this.headPosition) < .17 ** 2;
+        },
+
+        playHello() {
+          const audio = this.openAudio();
+          if (!audio) return;
+          if (!this.helloClip) {
+            this.helloClip = fetch('assets/hello.wav')
+              .then(response => {
+                if (!response.ok) throw new Error('Audio load failed');
+                return response.arrayBuffer();
+              })
+              .then(bytes => audio.decodeAudioData(bytes));
+          }
+          this.helloClip.then(clip => {
+            const source = audio.createBufferSource();
+            source.buffer = clip;
+            source.connect(audio.destination);
+            source.start();
+          }).catch(() => { this.helloClip = null; });
+        },
+
+        animateAvatar(walking, seconds) {
+          if (walking) this.waving = false;
+          const action = this.avatarActions[this.waving ? 'Wave' : walking ? 'Walk' : 'Idle'];
+          if (this.avatarAction !== action) {
+            if (this.avatarAction) this.avatarAction.fadeOut(.15);
+            action.reset().fadeIn(.15).play();
+            this.avatarAction = action;
+          }
+          this.avatarMixer.update(seconds);
+        },
+
+        reset() {
+          this.keys.clear();
+          this.touchKeys.clear();
+          this.player.setAttribute('position', { x: -7, y: 0, z: -18.65 });
+          this.car.position.set(-2.25, 0, -20.45);
+          this.car.rotation.y = Math.PI / 2;
+          this.carSpeed = 0;
+          this.waving = false;
+          this.reversingHint = false;
+          this.fuel = 65;
+          this.refuelingBay = null;
+          this.filledBay = null;
+          if (this.activeBay) this.activeBay.setAttribute('material', 'color', '#65d6c8');
+          this.activeBay = null;
+          this.setDriving(false);
+          const look = this.camera.components['look-controls'];
+          look.yawObject.rotation.y = 0;
+          this.camera.object3D.rotation.y = 0;
+          this.setView(this.inVR || this.preferredFirstPerson);
+          this.avatar.rotation.y = 0;
+          this.cars[0].position.x = -5.2;
+          this.cars[1].position.x = -17.1;
+          this.westbound.position.x = 20;
+          this.trafficTime = 0;
+          this.setSignal(2);
+          for (const coin of this.coins) coin.setAttribute('visible', true);
+          this.count = 0;
+          this.updateScore('');
+          this.updateFuel();
+          this.updateVehiclePrompt();
+        },
+
+        setDriving(driving) {
+          this.driving = driving;
+          if (driving) this.waving = false;
+          this.avatar.visible = !this.firstPerson && !driving;
+          this.vehicleLabel.textContent = driving ? '降りる' : '乗る';
+          this.reversingHint = false;
+          this.driveMarker.visible = !driving;
+          this.carYawCamera = driving ? this.car.rotation.y - Math.PI / 2 : null;
+          this.positionCamera();
+        },
+
+        toggleVehicle() {
+          if (!this.ready || this.vehicleButton.disabled) return;
+          const position = this.player.object3D.position;
+          if (this.driving) {
+            const exit = this.availableExit();
+            if (!exit) return;
+            position.set(exit.x, 0, exit.z);
+            this.carSpeed = 0;
+            this.setDriving(false);
+            this.updateVehiclePrompt();
+            return;
+          }
+          this.carSpeed = 0;
+          position.copy(this.car.position);
+          this.avatar.rotation.y = this.car.rotation.y - Math.PI / 2;
+          this.setDriving(true);
+          this.playEngineStart();
+          if (!this.inVR) {
+            const look = this.camera.components['look-controls'];
+            look.yawObject.rotation.y = this.carYawCamera;
+            const pitch = this.firstPerson ? 0 : -Math.PI / 12;
+            look.pitchObject.rotation.x = pitch;
+            this.camera.object3D.rotation.set(pitch, this.carYawCamera, 0);
+            this.positionCamera();
+          }
+          this.updateVehiclePrompt();
+        },
+
+        openAudio() {
+          const AudioContext = window.AudioContext || window.webkitAudioContext;
+          if (!AudioContext) return null;
+          if (!this.audio) this.audio = new AudioContext();
+          if (this.audio.state === 'suspended') this.audio.resume().catch(() => { });
+          return this.audio;
+        },
+
+        playEngineStart() {
+          const audio = this.openAudio();
+          if (!audio) return;
+          if (!this.engineClip) {
+            const frames = Math.floor(audio.sampleRate * 1.25);
+            this.engineClip = audio.createBuffer(1, frames, audio.sampleRate);
+            const samples = this.engineClip.getChannelData(0);
+            let phase = 0;
+            let texture = 0;
+            for (let i = 0; i < frames; i++) {
+              const time = i / audio.sampleRate;
+              const rev = Math.exp(-Math.pow((time - .62) / .22, 2));
+              const frequency = 39 + 64 * rev + 7 * Math.sin(time * 16);
+              phase += 2 * Math.PI * frequency / audio.sampleRate;
+              texture = .83 * texture + .17 * (Math.random() * 2 - 1);
+              const rumble = .49 * Math.sin(phase) + .23 * Math.sin(phase * 2) +
+                .14 * Math.sin(phase * 3) + .07 * Math.sin(phase * 5) + .17 * texture;
+              const starter = .085 * (Math.sin(time * 2 * Math.PI * 168) + texture) *
+                Math.max(0, 1 - time / .32);
+              const fade = Math.min(1, time / .04, (1.25 - time) / .26);
+              samples[i] = (starter + rumble * (.10 + .40 * rev)) * fade * .57;
+            }
+          }
+          const source = audio.createBufferSource();
+          source.buffer = this.engineClip;
+          source.connect(audio.destination);
+          source.start();
+        },
+
+        playRefuelChime() {
+          const audio = this.audio;
+          if (!audio || audio.state !== 'running') return;
+          [659.25, 880].forEach((frequency, index) => {
+            const start = audio.currentTime + index * .105;
+            const tone = audio.createOscillator();
+            const volume = audio.createGain();
+            tone.frequency.value = frequency;
+            volume.gain.setValueAtTime(.0001, start);
+            volume.gain.exponentialRampToValueAtTime(.093, start + .014);
+            volume.gain.exponentialRampToValueAtTime(.0001, start + .20);
+            tone.connect(volume).connect(audio.destination);
+            tone.start(start);
+            tone.stop(start + .22);
+          });
+        },
+
+        availableExit() {
+          const yaw = this.car.rotation.y;
+          const sideX = Math.sin(yaw);
+          const sideZ = Math.cos(yaw);
+          for (const side of [1, -1]) {
+            const x = this.car.position.x + sideX * side;
+            const z = this.car.position.z + sideZ * side;
+            if (this.walkable(x, z) && !this.nearTraffic(x, z)) return { x, z };
+          }
+          return null;
+        },
+
+        updateVehiclePrompt() {
+          const { x, z } = this.player.object3D.position;
+          const gap = Math.hypot(x - this.car.position.x, z - this.car.position.z);
+          const stopped = Math.abs(this.carSpeed) < .20;
+          const bay = this.driving ? this.closestBay() : null;
+          if (bay !== this.activeBay) {
+            if (this.activeBay) this.activeBay.setAttribute('material', 'color', '#65d6c8');
+            if (bay) bay.setAttribute('material', 'color', '#ffdf83');
+            this.activeBay = bay;
+          }
+          if (this.filledBay && this.filledBay !== bay) this.filledBay = null;
+
+          const canUseVehicle = this.ready &&
+            (this.driving ? stopped && !this.refuelingBay && !!this.availableExit() : gap <= 2.4);
+          const canRefuel = !!bay && stopped && this.fuel < 100 && !this.refuelingBay;
+          this.vehicleButton.hidden = this.vehicleButton.disabled = !canUseVehicle;
+          this.refuelButton.hidden = this.refuelButton.disabled = !canRefuel;
+          let message = '';
+          if (this.driving) {
+            if (this.refuelingBay) message = this.refuelingBay.dataset.pump + '番で給油中…';
+            else if (this.filledBay) message = this.filledBay.dataset.pump + '番 · 給油完了';
+            else if (bay && !stopped) message = bay.dataset.pump + '番 · 停車して給油';
+            else if (!this.fuel && !canRefuel) message = '燃料切れ · リセット';
+            else if (this.reversingHint) message = 'S / ↓ で後退';
+          }
+          if (this.driveStatus.textContent !== message) this.driveStatus.textContent = message;
+          this.driveStatus.hidden = !message;
+        },
+
+        closestBay() {
+          const { x, z } = this.car.position;
+          let nearest = null;
+          let limit = 1.15;
+          for (const bay of this.pumpBays) {
+            const position = bay.object3D.position;
+            const distance = Math.hypot(x - position.x, z - position.z);
+            if (distance > limit) continue;
+            nearest = bay;
+            limit = distance;
+          }
+          return nearest;
+        },
+
+        startRefueling() {
+          if (!this.ready || !this.driving || Math.abs(this.carSpeed) >= .20 ||
+            this.fuel >= 100 || this.refuelingBay) return;
+          const bay = this.closestBay();
+          if (!bay) return;
+          this.openAudio();
+          this.carSpeed = 0;
+          this.refuelingBay = bay;
+          this.filledBay = null;
+          this.updateVehiclePrompt();
+        },
+
+        updateFuel() {
+          const percent = Math.ceil(this.fuel);
+          if (this.fuelGauge.value === percent) return;
+          this.fuelGauge.value = percent;
+          this.fuelValue.textContent = percent + '%';
+          this.drawBadge();
+        },
+
+        toggleView() {
+          if (!this.ready || this.inVR) return;
+          this.preferredFirstPerson = !this.firstPerson;
+          this.setView(this.preferredFirstPerson);
+        },
+
+        setView(firstPerson) {
+          this.firstPerson = firstPerson;
+          this.avatar.visible = !firstPerson && !this.driving;
+          this.hud.setAttribute('visible', this.inVR);
+          this.cameraModeButton.disabled = this.inVR;
+          this.cameraModeButton.textContent = firstPerson ? '1人称' : '3人称';
+          this.cameraModeButton.setAttribute('aria-label',
+            firstPerson ? '視点を切り替える。現在は一人称視点' : '視点を切り替える。現在は三人称視点');
+          if (!this.inVR) {
+            const pitch = firstPerson ? 0 : -Math.PI / 12;
+            this.camera.components['look-controls'].pitchObject.rotation.x = pitch;
+            this.camera.object3D.rotation.x = pitch;
+          }
+          if (firstPerson) this.el.canvas.classList.remove('avatar-hover');
+          this.positionCamera();
+        },
+
+        positionCamera() {
+          const camera = this.camera.object3D;
+          if (this.firstPerson) {
+            const eyeHeight = this.driving ? (this.inVR ? 1.72 : .78) : 1.62;
+            camera.position.set(0, eyeHeight, 0);
+            return;
+          }
+          camera.getWorldDirection(this.cameraOffset).multiplyScalar(5.4);
+          this.cameraOffset.y = Math.max(1.35, this.cameraOffset.y + 1.2);
+          camera.position.copy(this.cameraOffset);
+        },
+
+        setSignal(activeLamp) {
+          this.activeLamp = activeLamp;
+          this.signalLamps.forEach(lamp => {
+            const phase = Number(lamp.dataset.phase);
+            lamp.setAttribute('material', 'color', phase === activeLamp ? this.signalColors[phase] : '#263443');
+          });
+          this.signalLight.setAttribute('light', 'color', this.signalColors[activeLamp]);
+        },
+
+        moveTraffic(seconds) {
+          this.trafficTime = (this.trafficTime + seconds) % 14;
+          const lamp = this.trafficTime < 7 ? 2 : this.trafficTime < 9 ? 1 : 0;
+          if (lamp !== this.activeLamp) this.setSignal(lamp);
+
+          let nextCarX = Infinity;
+          const speed = 5;
+          for (const car of [...this.cars].sort((a, b) => b.position.x - a.position.x)) {
+            const x = car.position.x;
+            const stopLine = lamp !== 2 && x <= 1.75 ? 1.75 : Infinity;
+            const playerLimit = this.trafficPlayerLimit(car, 1);
+            const nextX = Math.max(x, Math.min(x + speed * seconds, stopLine, nextCarX - 5.2, playerLimit));
+            car.position.x = nextX > 31 ? -31 : nextX;
+            nextCarX = nextX;
+          }
+          const westX = this.westbound.position.x;
+          const westStopLine = lamp !== 2 && westX >= 8 ? 8 : -Infinity;
+          const westPlayerLimit = this.trafficPlayerLimit(this.westbound, -1);
+          const nextWestX = Math.max(westX - speed * seconds, westStopLine, westPlayerLimit);
+          this.westbound.position.x = nextWestX < -31 ? 31 : nextWestX;
+        },
+
+        trafficPlayerLimit(trafficCar, direction) {
+          const player = this.car.position;
+          const npc = trafficCar.position;
+          const { x, z } = this.vehicleReach();
+          if ((player.x - npc.x) * direction <= 0 ||
+            Math.abs(player.z - npc.z) >= z + trafficCar.userData.halfWidth) return direction * Infinity;
+          const limit = player.x - direction * (x + trafficCar.userData.halfLength + .18);
+          return direction > 0 ? Math.max(npc.x, limit) : Math.min(npc.x, limit);
+        },
+
+        walkable(x, z) {
+          const street = Math.abs(x) <= 30 && z >= -19.45 && z <= -10.55;
+          return street || this.insideStation(x, z, .20);
+        },
+
+        drivable(x, z) {
+          const street = Math.abs(x) <= 30 && z >= -17.45 && z <= -12.9;
+          return street || this.insideStation(x, z, .29);
+        },
+
+        insideStation(x, z, clearance) {
+          if (x < -13.6 + clearance || x > 2.6 - clearance ||
+            z < -36.2 + clearance || z > -17.05) return false;
+          return !stationObstacles.some(([minX, maxX, minZ, maxZ]) =>
+            x > minX - clearance && x < maxX + clearance &&
+            z > minZ - clearance && z < maxZ + clearance);
+        },
+
+        nearTraffic(x, z) {
+          return this.traffic.some(({ position, userData }) =>
+            Math.abs(z - position.z) < userData.halfWidth + .40 &&
+            Math.abs(x - position.x) < userData.halfLength + .35);
+        },
+
+        vehicleReach(yaw = this.car.rotation.y) {
+          const { halfLength, halfWidth } = this.car.userData;
+          const cosine = Math.abs(Math.cos(yaw));
+          const sine = Math.abs(Math.sin(yaw));
+          return { x: halfLength * cosine + halfWidth * sine, z: halfLength * sine + halfWidth * cosine };
+        },
+
+        canMoveCar(x, z, yaw) {
+          if (!this.drivable(x, z)) return false;
+          const start = this.car.position;
+          const before = this.vehicleReach();
+          const after = this.vehicleReach(yaw);
+          return this.traffic.every(({ position, userData }) => {
+            const penetration = (cx, cz, reach) =>
+              Math.max(0, reach.x + userData.halfLength - Math.abs(cx - position.x)) *
+              Math.max(0, reach.z + userData.halfWidth - Math.abs(cz - position.z));
+            const next = penetration(x, z, after);
+            // If the cars overlap, allow a move that separates them.
+            return next === 0 || next < penetration(start.x, start.z, before);
+          });
+        },
+
+        drive(ahead, right, seconds) {
+          const math = AFRAME.THREE.MathUtils;
+          const stoppedOrBraking = this.keys.has('Space') || !ahead;
+          const atStation = this.car.position.z < -18.2;
+          const forwardLimit = atStation ? (right ? 2.25 : 4.8) : 10;
+          const target = stoppedOrBraking || !this.fuel ? 0 : ahead > 0 ? forwardLimit : -4;
+          const changingDirection = target * this.carSpeed < 0;
+          const acceleration = this.keys.has('Space') || changingDirection ? 23 : ahead ? 7 : 6;
+          const speedDelta = math.clamp(target - this.carSpeed, -acceleration * seconds, acceleration * seconds);
+          this.carSpeed += speedDelta;
+
+          const car = this.car;
+          const steering = Math.min(Math.abs(this.carSpeed) / 1.95, 1);
+          const yaw = car.rotation.y - right * steering * Math.sign(this.carSpeed) * 1.8 * seconds;
+          const distance = this.carSpeed * seconds;
+          const dx = Math.cos(yaw) * distance;
+          const dz = -Math.sin(yaw) * distance;
+          const { x, z } = car.position;
+          const steps = [[dx, dz], ...(Math.abs(dx) >= Math.abs(dz) ? [[dx, 0], [0, dz]] : [[0, dz], [dx, 0]])];
+          const accepted = steps.find(([stepX, stepZ]) =>
+            Math.hypot(stepX, stepZ) > 1e-6 && this.canMoveCar(x + stepX, z + stepZ, yaw));
+          if (accepted) {
+            car.rotation.y = yaw;
+            car.position.set(x + accepted[0], 0, z + accepted[1]);
+            this.fuel = Math.max(0, this.fuel - Math.hypot(...accepted) * .42);
+            this.reversingHint = false;
+          } else if (Math.abs(distance) > 1e-6) {
+            if (this.canMoveCar(x, z, yaw)) car.rotation.y = yaw;
+            if (this.carSpeed > 0) this.reversingHint = true;
+            this.carSpeed = 0;
+          }
+          this.player.object3D.position.copy(car.position);
+          this.avatar.rotation.y = car.rotation.y - Math.PI / 2;
+          if (!this.inVR) {
+            const look = this.camera.components['look-controls'];
+            const heading = car.rotation.y - Math.PI / 2;
+            look.yawObject.rotation.y += heading - this.carYawCamera;
+            this.camera.object3D.rotation.y += heading - this.carYawCamera;
+            this.carYawCamera = heading;
+          }
+        },
+
+        updateScore(message) {
+          document.querySelector('#score').textContent = 'コイン ' + this.count + ' / ' + this.coins.length;
+          const status = document.querySelector('#status');
+          status.textContent = message;
+          status.hidden = !message;
+          this.drawBadge();
+        },
+
+        drawBadge() {
+          const progress = this.count + ' / ' + this.coins.length;
+          const badge = this.badgeContext;
+          badge.fillStyle = '#162536';
+          badge.fillRect(0, 0, 384, 96);
+          badge.fillStyle = '#ffdb79';
+          badge.font = 'bold 30px sans-serif';
+          badge.textAlign = 'center';
+          badge.textBaseline = 'middle';
+          badge.fillText((this.count === this.coins.length ? 'CLEAR! ' : 'COINS ') + progress, 192, 31);
+          badge.fillStyle = '#a1efe1';
+          badge.fillText('FUEL ' + Math.ceil(this.fuel) + '%', 192, 65);
+          this.badgeTexture.needsUpdate = true;
+        },
+
+        tick(_time, delta) {
+          if (!this.ready || !Number.isFinite(delta)) return;
+          const seconds = Math.min(delta, 50) / 1000;
+          this.moveTraffic(seconds);
+          const down = (letter, arrow) => this.keys.has(letter) ||
+            this.keys.has(arrow) || this.touchKeys.has(arrow);
+          const ahead = Number(down('KeyW', 'ArrowUp')) - Number(down('KeyS', 'ArrowDown'));
+          const right = Number(down('KeyD', 'ArrowRight')) - Number(down('KeyA', 'ArrowLeft'));
+          const position = this.player.object3D.position;
+          if (this.refuelingBay) {
+            this.fuel = Math.min(100, this.fuel + seconds * 24);
+            if (this.fuel >= 100) {
+              this.filledBay = this.refuelingBay;
+              this.refuelingBay = null;
+              this.playRefuelChime();
+            }
+          } else if (this.driving) {
+            this.drive(ahead, right, seconds);
+          }
+          if (!this.firstPerson) this.positionCamera();
+
+          let walking = false;
+          if (!this.driving && (ahead || right)) {
+            // Move relative to the camera and turn the avatar in the direction of travel.
+            this.camera.object3D.getWorldDirection(this.forward);
+            this.forward.y = 0;
+            this.forward.normalize().negate();
+            const distance = 4.1 * seconds / Math.hypot(ahead, right);
+            const dx = ahead * this.forward.x - right * this.forward.z;
+            const dz = ahead * this.forward.z + right * this.forward.x;
+            const x = position.x + dx * distance;
+            const z = position.z + dz * distance;
+            const oldX = position.x;
+            const oldZ = position.z;
+            if (this.walkable(x, position.z)) position.x = x;
+            if (this.walkable(position.x, z)) position.z = z;
+            walking = position.x !== oldX || position.z !== oldZ;
+            this.avatar.rotation.y = Math.atan2(-dx, -dz);
+          }
+          this.animateAvatar(walking, seconds);
+          this.updateFuel();
+          this.updateVehiclePrompt();
+
+          for (const coin of this.coins) {
+            if (!coin.object3D.visible) continue;
+            const item = coin.object3D.position;
+            if (Math.hypot(position.x - item.x, position.z - item.z) > 1.0) continue;
+            coin.setAttribute('visible', false);
+            this.count += 1;
+            this.updateScore(this.count === this.coins.length
+              ? 'クリア！' : '');
+          }
+        }
+      });
+    } else {
+      document.querySelector('#status').textContent = 'A-Frameを読み込めませんでした。接続を確認して再読み込みしてください。';
+    }
+  </script>
+
+  <!-- 3Dモデルと音声はassetsフォルダから読み込む。 -->
+
+  <!-- AI BASED -->
+
+  <!-- Gas Station: Alex Safayan. Hoodie Character, SUV and Police Car: Quaternius.
+       Convertible: Poly by Google. CAR Model: Ignition Labs. -->
+
+  <a-scene embedded coin-hunt renderer="colorManagement: true; antialias: true" background="color: #8597ba"
+    fog="type: linear; color: #8597ba; near: 22; far: 68">
+    <a-entity light="type: hemisphere; color: #e2efff; groundColor: #698797; intensity: 2.1"></a-entity>
+    <a-entity light="type: directional; color: #ffe1c5; intensity: 1.28" position="-4 8 5"></a-entity>
+    <a-plane position="0 -1.16 0" rotation="-90 0 0" width="200" height="200" color="#66859a"></a-plane>
+    <a-entity id="roadside"></a-entity>
+    <a-entity id="gas-station" position="-5.5 -1.23 -28.15" scale="2 2 2"></a-entity>
+
+    <a-entity class="traffic-car" position="-5.2 0 -14.2">
+      <a-entity data-vehicle="convertible" data-length="2.34" rotation="0 90 0"></a-entity>
+    </a-entity>
+    <a-entity class="traffic-car" position="-17.1 0 -14.2">
+      <a-entity data-vehicle="suv" data-length="2.34" rotation="0 90 0"></a-entity>
+    </a-entity>
+    <a-entity id="westbound" position="20 0 -16.65" rotation="0 180 0">
+      <a-entity data-vehicle="police" data-length="2.34" rotation="0 90 0"></a-entity>
+    </a-entity>
+    <a-entity id="player-car" position="-2.25 0 -20.45" rotation="0 90 0">
+      <a-entity data-vehicle="sports" data-length="2.34" rotation="0 90 0"></a-entity>
+      <a-entity id="drive-marker" position="0 1.06 0" animation="property: position; from: 0 1.06 0;
+        to: 0 1.23 0; dur: 850; dir: alternate; loop: true; easing: easeInOutSine">
+        <a-octahedron radius=".13" material="shader: flat; color: #a1ffde"></a-octahedron>
+      </a-entity>
+    </a-entity>
+
+    <a-mixin id="signal-lens" geometry="primitive: sphere; radius: .125; segmentsWidth: 16; segmentsHeight: 12"
+      material="shader: flat; color: #263443"></a-mixin>
+    <a-entity id="overhead-signal" position="5.05 0 -18.77">
+      <a-cylinder position="0 2.15 0" radius=".085" height="4.3" color="#46576c"></a-cylinder>
+      <a-box position="0 4.27 2.47" width=".15" height=".15" depth="5.08" color="#46576c"></a-box>
+      <a-cylinder position="0 4.01 2.11" radius=".038" height=".43" color="#53657a"></a-cylinder>
+      <a-cylinder position="0 4.01 4.57" radius=".038" height=".43" color="#53657a"></a-cylinder>
+      <a-box position="0 3.74 2.11" width=".23" height=".37" depth="1.07" color="#243246"></a-box>
+      <a-box position="0 3.74 4.57" width=".23" height=".37" depth="1.07" color="#243246"></a-box>
+      <a-sphere class="signal-lamp" data-phase="0" mixin="signal-lens" position=".11 3.74 1.77"></a-sphere>
+      <a-sphere class="signal-lamp" data-phase="1" mixin="signal-lens" position=".11 3.74 2.11"></a-sphere>
+      <a-sphere class="signal-lamp" data-phase="2" mixin="signal-lens" position=".11 3.74 2.45"></a-sphere>
+      <a-sphere class="signal-lamp" data-phase="0" mixin="signal-lens" position="-.11 3.74 4.91"></a-sphere>
+      <a-sphere class="signal-lamp" data-phase="1" mixin="signal-lens" position="-.11 3.74 4.57"></a-sphere>
+      <a-sphere class="signal-lamp" data-phase="2" mixin="signal-lens" position="-.11 3.74 4.23"></a-sphere>
+      <a-entity id="signal-glow" position="0 3.45 3.2"
+        light="type: point; color: #50ffc0; intensity: 11; distance: 6"></a-entity>
+    </a-entity>
+
+    <a-mixin id="bollard" geometry="primitive: cylinder; radius: .11; height: .83" material="color: #34455c"></a-mixin>
+    <a-entity position="-13.15 .42 -18.95" mixin="bollard">
+      <a-sphere position="0 .45 0" radius=".14" material="shader: flat; color: #78fff1"></a-sphere>
+      <a-entity position="0 .36 .45" light="type: point; color: #38d9ff; intensity: 13; distance: 5"></a-entity>
+    </a-entity>
+    <a-entity position="2.65 .42 -18.95" mixin="bollard">
+      <a-sphere position="0 .45 0" radius=".14" material="shader: flat; color: #ff91cd"></a-sphere>
+      <a-entity position="0 .36 .45" light="type: point; color: #ff62ba; intensity: 13; distance: 5"></a-entity>
+    </a-entity>
+    <a-mixin id="entry-line" geometry="primitive: box; width: .09; height: .012; depth: 3.15"
+      material="shader: flat; color: #81e8d8"></a-mixin>
+    <a-entity mixin="entry-line" position="-3.50 .032 -23.95"></a-entity>
+    <a-entity mixin="entry-line" position="-1 .032 -23.95"></a-entity>
+    <a-mixin id="fuel-ring" geometry="primitive: ring; radiusInner: .69; radiusOuter: .78; segmentsTheta: 32"
+      material="shader: flat; color: #65d6c8; side: double" rotation="-90 0 0"></a-mixin>
+    <a-entity class="pump-bay" data-pump="1" mixin="fuel-ring" position="-10.35 .033 -28.53"></a-entity>
+    <a-entity class="pump-bay" data-pump="2" mixin="fuel-ring" position="-8.02 .033 -28.53"></a-entity>
+    <a-entity class="pump-bay" data-pump="3" mixin="fuel-ring" position="-10.35 .033 -31.05"></a-entity>
+    <a-entity class="pump-bay" data-pump="4" mixin="fuel-ring" position="-8.02 .033 -31.05"></a-entity>
+
+    <a-mixin id="gold" geometry="primitive: cylinder; radius: 0.29; height: 0.10; segmentsRadial: 24"
+      material="color: #ffc738; metalness: 0.22; roughness: 0.35; emissive: #cf8010; emissiveIntensity: 0.28"
+      rotation="90 0 0"></a-mixin>
+    <a-mixin id="spin"
+      animation="property: rotation; from: 0 0 0; to: 0 360 0; loop: true; dur: 2300; easing: linear"></a-mixin>
+
+    <a-entity class="coin" position="-9.25 1.2 -18.7">
+      <a-entity mixin="spin"><a-entity mixin="gold"></a-entity></a-entity>
+    </a-entity>
+    <a-entity class="coin" position="-9.15 1.2 -28.0">
+      <a-entity mixin="spin"><a-entity mixin="gold"></a-entity></a-entity>
+    </a-entity>
+    <a-entity class="coin" position="1.25 1.2 -19.25">
+      <a-entity mixin="spin"><a-entity mixin="gold"></a-entity></a-entity>
+    </a-entity>
+
+    <a-entity id="player" position="-7 0 -18.65">
+      <a-entity id="avatar">
+        <a-circle rotation="-90 0 0" position="0 .026 0" radius=".42"
+          material="shader: flat; color: #202e42; transparent: true; opacity: .40"></a-circle>
+        <a-entity id="hoodie" rotation="0 180 0"></a-entity>
+      </a-entity>
+      <a-entity id="view" camera look-controls position="0 2.6 5.2" rotation="-15 0 0">
+        <a-entity id="vr-score" visible="false" position="0 0.36 -1.35"></a-entity>
+      </a-entity>
+    </a-entity>
+  </a-scene>
+  <style>
+    a-scene {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</body>
+
+</html>
