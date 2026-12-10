@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ガソリンスタンド・ドライブ</title>
+  <title>ガソリンスタンド・サバイバル</title>
   <script src="https://aframe.io/releases/1.7.1/aframe.min.js"></script>
   <style>
     * {
@@ -196,25 +196,105 @@
         display: none;
       }
     }
+
+    .panel {
+      width: min(200px, calc(100% - 24px));
+      gap: 5px 8px;
+      padding: 8px 10px;
+      background: #162536dc;
+    }
+
+    #combat-status {
+      grid-column: 1/-1;
+      margin: 0;
+      color: #f4f7fb;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .settings {
+      position: relative;
+    }
+
+    .settings summary {
+      list-style: none;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      width: 28px;
+      height: 28px;
+      border: 1px solid #ffffff35;
+      border-radius: 7px;
+      font-size: 17px;
+    }
+
+    .settings summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .settings-menu {
+      position: absolute;
+      top: 35px;
+      right: 0;
+      width: 174px;
+      display: grid;
+      gap: 9px;
+      padding: 12px;
+      background: #162536fa;
+      border: 1px solid #ffffff35;
+      border-radius: 10px;
+      box-shadow: 0 8px 24px #0005;
+      font-size: 12px;
+      z-index: 4;
+    }
+
+    .settings:not([open]) .settings-menu {
+      display: none;
+    }
+
+    .settings-menu button {
+      font-size: 12px;
+    }
+
+    .volume-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    #audio-volume {
+      min-width: 0;
+      width: 100%;
+    }
   </style>
 </head>
 
 <body>
   <section class="panel" aria-label="ゲーム情報">
     <p id="score">コイン 0 / 3</p>
-    <div class="panel-controls">
-      <button id="camera-mode" type="button" title="視点切替 (V)" aria-label="視点を切り替える。現在は三人称視点" aria-keyshortcuts="V"
-        disabled>3人称</button>
-      <button id="reset" type="button" title="最初から" aria-label="最初から" disabled>↻</button>
-    </div>
+    <details class="settings">
+      <summary title="設定" aria-label="設定">⚙</summary>
+      <div class="settings-menu">
+        <div class="panel-controls">
+          <button id="camera-mode" type="button" title="視点切替 (V)" aria-label="視点切替" disabled>3人称</button>
+          <button id="reset" type="button" title="最初から" aria-label="最初から" disabled>↻</button>
+        </div>
+        <button id="audio-toggle" type="button">🔊 音声 ON</button>
+        <label class="volume-row" for="audio-volume">音量 <input id="audio-volume" type="range" min="0" max="100"
+            value="25"></label>
+        <label><input id="audio-music" type="checkbox"> BGM</label>
+      </div>
+    </details>
+    <p id="combat-status">HP 100% | 敵 0 / 1</p>
     <div class="fuel-row">
       <label for="fuel-gauge">燃料</label>
-      <progress id="fuel-gauge" max="100" value="65"></progress>
+      <progress id="fuel-gauge" max="100" value="25"></progress>
       <span id="fuel-value">65%</span>
     </div>
     <p id="status" role="status">読み込み中…</p>
   </section>
   <div class="actions">
+    <button id="attack" type="button"><kbd>Space</kbd>攻撃</button>
     <p id="drive-status" role="status" hidden></p>
     <button id="vehicle" type="button" hidden disabled><kbd>E</kbd><span id="vehicle-label">乗る</span></button>
     <button id="refuel" type="button" hidden disabled><kbd>F</kbd>給油</button>
@@ -226,6 +306,13 @@
     <button type="button" data-code="ArrowRight" aria-label="右へ">→</button>
   </div>
   <script>
+    const settingsMenu = document.querySelector('.settings');
+    document.addEventListener('pointerdown', event => {
+      if (settingsMenu && !settingsMenu.contains(event.target)) settingsMenu.open = false;
+    });
+    document.addEventListener('keydown', event => {
+      if (settingsMenu && event.code === 'Escape') settingsMenu.open = false;
+    });
     if (window.AFRAME) {
       // Bounds measured from the imported model in world coordinates.
       const stationObstacles = [
@@ -242,6 +329,12 @@
         [-6, -2.08, -35.98, -33.48],
         [-.33, 1.90, -36.41, -33.99]
       ];
+
+      const stationScale = 1.65;
+      const stationX = x => -5.5 + (x + 5.5) * stationScale;
+      const stationZ = z => -19.5 + (z + 19.5) * stationScale;
+      const enlargedObstacles = stationObstacles.map(([a, b, c, d]) =>
+        [stationX(a), stationX(b), stationZ(c), stationZ(d)]);
 
       AFRAME.registerComponent('coin-hunt', {
         init() {
@@ -278,6 +371,28 @@
             new AFRAME.THREE.PlaneGeometry(0.68, 0.17),
             new AFRAME.THREE.MeshBasicMaterial({ map: this.badgeTexture })
           ));
+          this.batEntity = scene.querySelector('#bat-model');
+          this.mechEntity = scene.querySelector('#mech-model');
+          this.attackButton = document.querySelector('#attack');
+          this.combatStatus = document.querySelector('#combat-status');
+          this.attackButton.addEventListener('click', () => this.attack());
+          this.soundMuted = false;
+          this.soundLevel = .25;
+          this.musicEnabled = false;
+          document.querySelector('#audio-toggle').addEventListener('click', event => {
+            this.openAudio(); this.soundMuted = !this.soundMuted;
+            event.currentTarget.textContent = this.soundMuted ? '🔇 音声 OFF' : '🔊 音声 ON';
+            this.applySoundVolume();
+          });
+          document.querySelector('#audio-volume').addEventListener('input', event => {
+            this.soundLevel = Number(event.target.value) / 100; this.applySoundVolume();
+          });
+          document.querySelector('#audio-music').addEventListener('change', event => {
+            this.musicEnabled = event.target.checked; this.applySoundVolume();
+          });
+          const unlock = () => this.openAudio();
+          window.addEventListener('pointerdown', unlock, { once: true });
+          window.addEventListener('keydown', unlock, { once: true });
           this.keys = new Set();
           this.touchKeys = new Set();
           this.forward = new AFRAME.THREE.Vector3();
@@ -290,9 +405,14 @@
           this.resetButton = document.querySelector('#reset');
 
           const movementKeys = new Set([
-            'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight'
+            'ShiftLeft', 'ShiftRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight'
           ]);
           window.addEventListener('keydown', (event) => {
+            if (event.ctrlKey || event.metaKey || event.altKey) return;
+            if (event.target instanceof Element && event.target.closest('.settings')) return;
+            if (event.code === 'Space' && !this.driving) {
+              event.preventDefault(); if (!event.repeat) this.attack(); return;
+            }
             if (event.code === 'KeyE' && !event.repeat) this.toggleVehicle();
             if (event.code === 'KeyF' && !event.repeat) this.startRefueling();
             if (event.code === 'KeyV' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -308,6 +428,9 @@
             this.touchKeys.clear();
           });
 
+          document.addEventListener('visibilitychange', () => {
+            if (document.hidden) { this.keys.clear(); this.touchKeys.clear(); }
+          });
           for (const button of document.querySelectorAll('[data-code]')) {
             const code = button.dataset.code;
             button.addEventListener('pointerdown', (event) => {
@@ -339,6 +462,7 @@
             loadModel(scene.querySelector('#roadside'), '#road-glb'),
             loadModel(scene.querySelector('#gas-station'), '#station-glb'),
             loadModel(this.hoodie, '#hoodie-glb'),
+            loadModel(this.batEntity, '#bat-glb'),
             ...Array.from(scene.querySelectorAll('[data-vehicle]'), async entity => {
               const { vehicle, length } = entity.dataset;
               await loadModel(entity, '#' + vehicle + '-glb');
@@ -346,12 +470,17 @@
             })
           ]).then(() => {
             this.prepareAvatar();
+            this.prepareEnemies();
+            this.loadMech();
             this.bindGreeting();
             this.ready = true;
             this.resetButton.disabled = false;
             this.reset();
-          }).catch(() => {
-            document.querySelector('#status').textContent = '3Dマップを読み込めませんでした。';
+          }).catch(error => {
+            console.error('Game initialization failed', error);
+            const status = document.querySelector('#status');
+            status.hidden = false;
+            status.textContent = '3Dマップを読み込めませんでした。HTTPサーバーとassetsを確認してください。';
           });
         },
 
@@ -376,9 +505,13 @@
           this.hoodie.object3D.position.y = -bounds.min.y * scale;
           this.avatarMixer = new three.AnimationMixer(model);
           this.avatarActions = {};
-          for (const name of ['Idle', 'Walk', 'Wave']) {
+          for (const name of ['Idle', 'Walk', 'Run', 'Wave', 'Punch_Right', 'Death']) {
             this.avatarActions[name] = this.avatarMixer.clipAction(
               three.AnimationClip.findByName(model.animations, 'CharacterArmature|' + name));
+          }
+          for (const name of ['Punch_Right', 'Death']) {
+            this.avatarActions[name].setLoop(three.LoopOnce, 1);
+            this.avatarActions[name].clampWhenFinished = name === 'Death';
           }
           const wave = this.avatarActions.Wave;
           wave.setLoop(three.LoopOnce, 1);
@@ -387,6 +520,7 @@
             if (event.action === wave) this.waving = false;
           });
           this.headBone = model.getObjectByName('Head');
+          this.shoulderBone = model.getObjectByName('Shoulder.R');
           this.headPosition = new three.Vector3();
           this.headRaycaster = new three.Raycaster();
           this.pointerPosition = new three.Vector2();
@@ -426,7 +560,7 @@
         },
 
         pointerHitsHead(event) {
-          if (!this.ready || !this.avatar.visible || !this.headBone) return false;
+          if (!this.ready || this.dead || !this.avatar.visible || !this.headBone) return false;
           const rect = this.el.canvas.getBoundingClientRect();
           this.pointerPosition.set(
             (event.clientX - rect.left) * 2 / rect.width - 1,
@@ -452,14 +586,14 @@
           this.helloClip.then(clip => {
             const source = audio.createBufferSource();
             source.buffer = clip;
-            source.connect(audio.destination);
+            source.connect(this.soundMaster);
             source.start();
           }).catch(() => { this.helloClip = null; });
         },
 
         animateAvatar(walking, seconds) {
           if (walking) this.waving = false;
-          const action = this.avatarActions[this.waving ? 'Wave' : walking ? 'Walk' : 'Idle'];
+          const action = this.avatarActions[this.dead ? 'Death' : this.attackTimer > 0 ? 'Punch_Right' : this.waving ? 'Wave' : walking ? (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 'Run' : 'Walk') : 'Idle'];
           if (this.avatarAction !== action) {
             if (this.avatarAction) this.avatarAction.fadeOut(.15);
             action.reset().fadeIn(.15).play();
@@ -471,6 +605,7 @@
         reset() {
           this.keys.clear();
           this.touchKeys.clear();
+          this.resetCombat();
           this.player.setAttribute('position', { x: -7, y: 0, z: -18.65 });
           this.car.position.set(-2.25, 0, -20.45);
           this.car.rotation.y = Math.PI / 2;
@@ -488,6 +623,11 @@
           this.camera.object3D.rotation.y = 0;
           this.setView(this.inVR || this.preferredFirstPerson);
           this.avatar.rotation.y = 0;
+          const companion = this.enemies.find(e => e.kind === 'bat');
+          if (companion) {
+            companion.root.position.copy(this.player.object3D.position).add(new AFRAME.THREE.Vector3(.30, 1.65, .95));
+            this.enemyAnimation(companion, 'Flying');
+          }
           this.cars[0].position.x = -5.2;
           this.cars[1].position.x = -17.1;
           this.westbound.position.x = 20;
@@ -512,7 +652,7 @@
         },
 
         toggleVehicle() {
-          if (!this.ready || this.vehicleButton.disabled) return;
+          if (!this.ready || this.dead || this.vehicleButton.disabled) return;
           const position = this.player.object3D.position;
           if (this.driving) {
             const exit = this.availableExit();
@@ -542,9 +682,104 @@
         openAudio() {
           const AudioContext = window.AudioContext || window.webkitAudioContext;
           if (!AudioContext) return null;
-          if (!this.audio) this.audio = new AudioContext();
+          if (!this.audio) {
+            this.audio = new AudioContext();
+            const a = this.audio;
+            this.soundMaster = a.createGain();
+            this.musicBus = a.createGain(); this.musicBus.connect(this.soundMaster);
+            const limiter = a.createDynamicsCompressor();
+            this.soundMaster.connect(limiter).connect(a.destination);
+            this.soundBuffers = {};
+            this.applySoundVolume();
+            this.engineLoop = a.createOscillator(); this.engineLoop.type = 'triangle';
+            this.engineGain = a.createGain(); this.engineGain.gain.value = 0;
+            this.engineLoop.connect(this.engineGain).connect(this.soundMaster); this.engineLoop.start();
+          }
           if (this.audio.state === 'suspended') this.audio.resume().catch(() => { });
           return this.audio;
+        },
+
+        applySoundVolume() {
+          if (!this.soundMaster) return;
+          const t = this.audio.currentTime;
+          this.soundMaster.gain.setTargetAtTime(this.soundMuted ? 0 : this.soundLevel, t, .03);
+          this.musicBus.gain.setTargetAtTime(this.musicEnabled ? .12 : 0, t, .05);
+        },
+
+        soundEffect(name, position = null) {
+          const a = this.audio;
+          if (!a || a.state !== 'running') return;
+          const presets = {
+            wing: [.22, 85, 45, .24, .7], batAttack: [.32, 1300, 430, .24, .25],
+            mechStep: [.24, 95, 35, .38, .35], mechAttack: [.38, 150, 35, .4, .5],
+            punch: [.17, 210, 60, .37, .7], hit: [.18, 125, 45, .38, .45],
+            batDeath: [.65, 850, 90, .27, .4], mechDeath: [.8, 180, 25, .4, .65],
+            foot: [.12, 85, 35, .12, .65], run: [.14, 115, 40, .17, .7],
+            hurt: [.28, 240, 75, .24, .35], death: [.95, 180, 35, .4, .3],
+            fuel: [.25, 150, 90, .11, .85], coin: [.22, 900, 1450, .18, 0]
+          };
+          const spec = presets[name]; if (!spec) return;
+          if (!this.soundBuffers[name]) {
+            const [duration, start, end, amp, noise] = spec;
+            const b = a.createBuffer(1, Math.ceil(a.sampleRate * duration), a.sampleRate);
+            const data = b.getChannelData(0); let phase = 0, filtered = 0;
+            for (let i = 0; i < data.length; i++) {
+              const t = i / a.sampleRate, u = t / duration;
+              phase += 2 * Math.PI * (start * Math.pow(end / start, u)) / a.sampleRate;
+              filtered = .72 * filtered + .28 * (Math.random() * 2 - 1);
+              const env = Math.min(1, t / .009) * Math.pow(Math.max(0, 1 - u), 1.7);
+              data[i] = amp * env * ((1 - noise) * (.75 * Math.sin(phase) + .18 * Math.sin(phase * 2.03)) + noise * filtered * 2);
+            }
+            this.soundBuffers[name] = b;
+          }
+          const source = a.createBufferSource(); source.buffer = this.soundBuffers[name];
+          if (position) {
+            const pan = a.createPanner(); pan.panningModel = 'HRTF'; pan.distanceModel = 'inverse';
+            pan.refDistance = 2; pan.maxDistance = 35; pan.rolloffFactor = 1.2;
+            pan.positionX.value = position.x; pan.positionY.value = position.y; pan.positionZ.value = position.z;
+            source.connect(pan).connect(this.soundMaster); source.onended = () => pan.disconnect();
+          } else source.connect(this.soundMaster);
+          source.start();
+        },
+
+        soundNotes(notes, music = false) {
+          const a = this.audio; if (!a || a.state !== 'running') return;
+          notes.forEach(([frequency, offset, duration]) => {
+            const osc = a.createOscillator(), g = a.createGain(), t = a.currentTime + offset;
+            osc.type = music ? 'sine' : 'triangle'; osc.frequency.value = frequency;
+            g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(music ? .045 : .13, t + .04);
+            g.gain.exponentialRampToValueAtTime(.0001, t + duration);
+            osc.connect(g).connect(music ? this.musicBus : this.soundMaster); osc.start(t); osc.stop(t + duration + .01);
+          });
+        },
+
+        updateSound(seconds, walking) {
+          const a = this.audio; if (!a || a.state !== 'running') return;
+          const T = AFRAME.THREE, cam = this.camera.object3D;
+          const p = cam.getWorldPosition(new T.Vector3());
+          const f = cam.getWorldDirection(new T.Vector3()).negate();
+          const up = new T.Vector3(0, 1, 0).applyQuaternion(cam.getWorldQuaternion(new T.Quaternion()));
+          const l = a.listener, t = a.currentTime;
+          if (l.positionX) {
+            for (const [key, v] of Object.entries({ positionX: p.x, positionY: p.y, positionZ: p.z, forwardX: f.x, forwardY: f.y, forwardZ: f.z, upX: up.x, upY: up.y, upZ: up.z })) l[key].setTargetAtTime(v, t, .025);
+          } else { l.setPosition(p.x, p.y, p.z); l.setOrientation(f.x, f.y, f.z, up.x, up.y, up.z); }
+          // Quiet mode: engine and ambient loops remain silent; player footsteps only while moving.
+          this.engineGain.gain.setTargetAtTime(0, t, .08);
+          if (this.dead || this.soundWon) return;
+          this.soundClock = (this.soundClock || 0) + seconds;
+          const now = this.soundClock;
+          const running = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+          if (walking && !this.driving && !this.soundMuted) {
+            if (now >= (this.nextFoot || 0)) {
+              this.soundEffect(running ? 'run' : 'foot');
+              this.nextFoot = now + (running ? .28 : .46);
+            }
+          } else {
+            this.nextFoot = now;
+          }
+          if (this.musicEnabled && now >= (this.nextMusic || 0)) {
+            this.soundNotes([[55, 0, 3.8], [82.41, .2, 3.5], [58.27, 1.6, 2.1], [110, 2.5, 1.1]], true); this.nextMusic = now + 4;
+          }
         },
 
         playEngineStart() {
@@ -572,7 +807,7 @@
           }
           const source = audio.createBufferSource();
           source.buffer = this.engineClip;
-          source.connect(audio.destination);
+          source.connect(this.soundMaster);
           source.start();
         },
 
@@ -587,7 +822,7 @@
             volume.gain.setValueAtTime(.0001, start);
             volume.gain.exponentialRampToValueAtTime(.093, start + .014);
             volume.gain.exponentialRampToValueAtTime(.0001, start + .20);
-            tone.connect(volume).connect(audio.destination);
+            tone.connect(volume).connect(this.soundMaster);
             tone.start(start);
             tone.stop(start + .22);
           });
@@ -595,8 +830,8 @@
 
         availableExit() {
           const yaw = this.car.rotation.y;
-          const sideX = Math.sin(yaw);
-          const sideZ = Math.cos(yaw);
+          const sideX = Math.sin(yaw) * (this.car.userData.halfWidth + .55);
+          const sideZ = Math.cos(yaw) * (this.car.userData.halfWidth + .55);
           for (const side of [1, -1]) {
             const x = this.car.position.x + sideX * side;
             const z = this.car.position.z + sideZ * side;
@@ -617,8 +852,8 @@
           }
           if (this.filledBay && this.filledBay !== bay) this.filledBay = null;
 
-          const canUseVehicle = this.ready &&
-            (this.driving ? stopped && !this.refuelingBay && !!this.availableExit() : gap <= 2.4);
+          const canUseVehicle = this.ready && !this.dead &&
+            (this.driving ? stopped && !this.refuelingBay && !!this.availableExit() : gap <= 3.2);
           const canRefuel = !!bay && stopped && this.fuel < 100 && !this.refuelingBay;
           this.vehicleButton.hidden = this.vehicleButton.disabled = !canUseVehicle;
           this.refuelButton.hidden = this.refuelButton.disabled = !canRefuel;
@@ -637,7 +872,7 @@
         closestBay() {
           const { x, z } = this.car.position;
           let nearest = null;
-          let limit = 1.15;
+          let limit = 1.65;
           for (const bay of this.pumpBays) {
             const position = bay.object3D.position;
             const distance = Math.hypot(x - position.x, z - position.z);
@@ -649,7 +884,7 @@
         },
 
         startRefueling() {
-          if (!this.ready || !this.driving || Math.abs(this.carSpeed) >= .20 ||
+          if (!this.ready || this.dead || !this.driving || Math.abs(this.carSpeed) >= .20 ||
             this.fuel >= 100 || this.refuelingBay) return;
           const bay = this.closestBay();
           if (!bay) return;
@@ -751,13 +986,16 @@
 
         drivable(x, z) {
           const street = Math.abs(x) <= 30 && z >= -17.45 && z <= -12.9;
-          return street || this.insideStation(x, z, .29);
+          // Continuous driveway apron connects the road to the station.
+          const apron = x >= stationX(-13.6) && x <= stationX(2.6) && z >= -22 && z <= -16.9;
+          return (street || apron || this.insideStation(x, z, .10)) &&
+            !enlargedObstacles.some(([a, b, c, d]) => x > a && x < b && z > c && z < d);
         },
 
         insideStation(x, z, clearance) {
-          if (x < -13.6 + clearance || x > 2.6 - clearance ||
-            z < -36.2 + clearance || z > -17.05) return false;
-          return !stationObstacles.some(([minX, maxX, minZ, maxZ]) =>
+          if (x < stationX(-13.6) + clearance || x > stationX(2.6) - clearance ||
+            z < stationZ(-36.2) + clearance || z > -17.05) return false;
+          return !enlargedObstacles.some(([minX, maxX, minZ, maxZ]) =>
             x > minX - clearance && x < maxX + clearance &&
             z > minZ - clearance && z < maxZ + clearance);
         },
@@ -780,6 +1018,23 @@
           const start = this.car.position;
           const before = this.vehicleReach();
           const after = this.vehicleReach(yaw);
+          // Check the actual vehicle footprint, including the driveway transition.
+          if (z < -17.0 || start.z < -17.0) {
+            const L = this.car.userData.halfLength * .94;
+            const W = this.car.userData.halfWidth * .94;
+            const blocked = (px, pz, angle) => {
+              let count = 0;
+              for (const a of [-L, -L / 2, 0, L / 2, L]) for (const b of [-W, 0, W]) {
+                const cx = px + a * Math.cos(angle) + b * Math.sin(angle);
+                const cz = pz - a * Math.sin(angle) + b * Math.cos(angle);
+                if (!this.drivable(cx, cz)) count++;
+              }
+              return count;
+            };
+            const next = blocked(x, z, yaw);
+            const previous = blocked(start.x, start.z, this.car.rotation.y);
+            if (next > 0 && next > previous) return false;
+          }
           return this.traffic.every(({ position, userData }) => {
             const penetration = (cx, cz, reach) =>
               Math.max(0, reach.x + userData.halfLength - Math.abs(cx - position.x)) *
@@ -794,7 +1049,7 @@
           const math = AFRAME.THREE.MathUtils;
           const stoppedOrBraking = this.keys.has('Space') || !ahead;
           const atStation = this.car.position.z < -18.2;
-          const forwardLimit = atStation ? (right ? 2.25 : 4.8) : 10;
+          const forwardLimit = atStation ? (right ? 1.65 : 3.5) : 10;
           const target = stoppedOrBraking || !this.fuel ? 0 : ahead > 0 ? forwardLimit : -4;
           const changingDirection = target * this.carSpeed < 0;
           const acceleration = this.keys.has('Space') || changingDirection ? 23 : ahead ? 7 : 6;
@@ -803,7 +1058,7 @@
 
           const car = this.car;
           const steering = Math.min(Math.abs(this.carSpeed) / 1.95, 1);
-          const yaw = car.rotation.y - right * steering * Math.sign(this.carSpeed) * 1.8 * seconds;
+          const yaw = car.rotation.y - right * steering * Math.sign(this.carSpeed) * (atStation ? 2.4 : 1.8) * seconds;
           const distance = this.carSpeed * seconds;
           const dx = Math.cos(yaw) * distance;
           const dz = -Math.sin(yaw) * distance;
@@ -837,6 +1092,10 @@
           const status = document.querySelector('#status');
           status.textContent = message;
           status.hidden = !message;
+          if (message === 'ゲームクリア！' && !this.soundWon) {
+            this.soundWon = true;
+            this.soundNotes([[523.25, 0, .3], [659.25, .25, .3], [783.99, .5, .3], [1046.5, .75, .75]]);
+          }
           this.drawBadge();
         },
 
@@ -855,9 +1114,185 @@
           this.badgeTexture.needsUpdate = true;
         },
 
+        prepareEnemies() {
+          const T = AFRAME.THREE;
+          const bat = this.batEntity.getObject3D('mesh');
+          const bounds = new T.Box3().setFromObject(bat);
+          const size = bounds.getSize(new T.Vector3());
+          const center = bounds.getCenter(new T.Vector3());
+          const scale = .42 / Math.max(size.x, size.y, size.z);
+          this.batEntity.object3D.scale.setScalar(scale);
+          this.batEntity.object3D.position.copy(center.multiplyScalar(-scale));
+          this.enemies = [
+            {
+              kind: 'bat', root: this.el.querySelector('#bat').object3D, spawn: [-6.7, 1.65, -17.7], speed: 8.5,
+              mixer: new T.AnimationMixer(bat), clips: bat.animations
+            },
+            { kind: 'mech', root: this.el.querySelector('#mech').object3D, spawn: [-5, 0, -22], speed: 0.48 }
+          ];
+        },
+
+        async loadMech() {
+          // FBX source is kept separate, just like the GLB assets.
+          try {
+            const { FBXLoader } = await import('https://esm.sh/three@0.173.0/examples/jsm/loaders/FBXLoader.js');
+            const model = await new FBXLoader().loadAsync('assets/mech.fbx');
+            const T = AFRAME.THREE;
+            const bounds = new T.Box3().setFromObject(model);
+            const size = bounds.getSize(new T.Vector3());
+            if (!Number.isFinite(size.y) || size.y <= 0) throw new Error('Invalid FBX bounds');
+            const scale = 2.25 / size.y;
+            const center = bounds.getCenter(new T.Vector3());
+            model.scale.multiplyScalar(scale);
+            model.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale);
+            this.mechEntity.object3D.add(model);
+            this.el.querySelector('#mech-fallback').setAttribute('visible', false);
+            const enemy = this.enemies[1];
+            enemy.mixer = new T.AnimationMixer(model);
+            enemy.clips = model.animations || [];
+          } catch (error) { console.warn('FBX unavailable; using built-in robot', error); }
+        },
+
+        enemyAnimation(enemy, name, once = false) {
+          if (!enemy.mixer || !enemy.clips?.length) return;
+          const clip = enemy.clips.find(c => c.name.toLowerCase().includes(name.toLowerCase()));
+          if (!clip || enemy.action?.getClip() === clip) return;
+          if (enemy.action) enemy.action.fadeOut(.12);
+          const action = enemy.mixer.clipAction(clip);
+          action.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).setLoop(once ? AFRAME.THREE.LoopOnce : AFRAME.THREE.LoopRepeat, once ? 1 : Infinity);
+          action.clampWhenFinished = once;
+          action.fadeIn(.12).play();
+          enemy.action = action;
+        },
+
+        resetCombat() {
+          this.dead = false;
+          this.attackTimer = 0;
+          this.health = 100;
+          this.damageCooldown = 0;
+          this.combatTime = 0; this.soundClock = 0; this.nextFoot = 0; this.nextFuel = 0; this.nextMusic = 0; this.soundWon = false;
+          this.attackButton.disabled = false;
+          if (this.avatarActions) {
+            this.avatarMixer.stopAllAction(); this.avatarAction = null;
+          }
+          for (const enemy of this.enemies || []) {
+            enemy.dead = false; enemy.hp = enemy.kind === 'bat' ? 1 : 2;
+            enemy.perched = false; enemy.moving = false; enemy.nextSound = 0; enemy.hideTimer = 0; enemy.root.visible = true;
+            enemy.root.position.set(...enemy.spawn);
+            enemy.root.rotation.set(0, 0, 0);
+            enemy.mixer?.stopAllAction(); enemy.action = null;
+          }
+          this.updateCombatStatus();
+        },
+
+        updateCombatStatus() {
+          const killed = (this.enemies || []).filter(e => e.kind === 'mech' && e.dead).length;
+          this.combatStatus.textContent = `HP ${this.health}%  |  敵 ${killed} / 1`;
+        },
+
+        attack() {
+          if (!this.ready || this.dead || this.driving || this.attackTimer > 0) return;
+          this.openAudio();
+          this.attackTimer = .65;
+          if (this.avatarAction === this.avatarActions.Punch_Right) this.avatarAction = null;
+          this.soundEffect('punch');
+          this.waving = false;
+          const position = this.player.object3D.position;
+          const target = this.enemies.filter(e => e.kind === 'mech' && !e.dead &&
+            Math.hypot(e.root.position.x - position.x, e.root.position.z - position.z) <= 2)
+            .sort((a, b) => a.root.position.distanceTo(position) - b.root.position.distanceTo(position))[0];
+          if (!target) return;
+          this.avatar.rotation.y = Math.atan2(position.x - target.root.position.x, position.z - target.root.position.z);
+          target.hp--; this.soundEffect('hit', target.root.position);
+          if (target.hp <= 0) {
+            this.soundEffect(target.kind === 'bat' ? 'batDeath' : 'mechDeath', target.root.position); target.dead = true; target.hideTimer = .9;
+            this.enemyAnimation(target, 'Death', true);
+            if (!target.action || !target.action.getClip().name.toLowerCase().includes('death')) target.root.rotation.z = Math.PI / 2;
+          } else {
+            this.enemyAnimation(target, 'Hit', true);
+            target.root.position.x += (target.root.position.x - position.x) * .25;
+            target.root.position.z += (target.root.position.z - position.z) * .25;
+          }
+          this.updateCombatStatus();
+          if (this.enemies.filter(e => e.kind === 'mech').every(e => e.dead)) this.updateScore(this.count === this.coins.length ? 'ゲームクリア！' : '敵を全て倒した！コインを集めよう');
+        },
+
+        updateEnemies(seconds) {
+          this.combatTime += seconds;
+          this.damageCooldown = Math.max(0, this.damageCooldown - seconds);
+          this.attackButton.disabled = this.driving || this.dead;
+          const p = this.player.object3D.position;
+          for (const e of this.enemies) {
+            e.mixer?.update(seconds);
+            if (e.dead) {
+              e.hideTimer -= seconds;
+              if (e.hideTimer <= 0) e.root.visible = false;
+              continue;
+            }
+            const q = e.root.position;
+            if (e.kind === 'bat') {
+              const T = AFRAME.THREE;
+              // Always fly close behind the player, including while driving.
+              e.root.visible = true;
+              e.perched = false;
+              this.enemyAnimation(e, 'Flying');
+              if (e.action) {
+                e.action.paused = false;
+                e.action.setEffectiveTimeScale(1);
+              }
+              const gap = this.driving ? 3.0 : 0.95;
+              const height = this.driving ? 2.1 : 1.65;
+              const target = new T.Vector3(.30, height + .08 * Math.sin(this.combatTime * 5), gap)
+                .applyAxisAngle(new T.Vector3(0, 1, 0), this.avatar.rotation.y).add(p);
+              q.lerp(target, 1 - Math.exp(-seconds * 16));
+              // Bound the trailing distance even at full running or driving speed.
+              const offset = q.clone().sub(target);
+              const limit = this.driving ? 1.1 : .35;
+              if (offset.length() > limit) q.copy(target).add(offset.setLength(limit));
+              e.root.rotation.y = this.avatar.rotation.y + Math.PI;
+              continue;
+            }
+            // Fixed territory, independent of the robot's current position.
+            const chase = Math.hypot(p.x - e.spawn[0], p.z - e.spawn[2]) <= 3.5;
+            const targetX = chase ? p.x : e.spawn[0];
+            const targetZ = chase ? p.z : e.spawn[2];
+            const vx = targetX - q.x, vz = targetZ - q.z;
+            const distance = Math.hypot(vx, vz);
+            const followGap = chase ? 1.1 : .08;
+            e.moving = distance > followGap;
+            if (e.moving) {
+              const step = Math.min(e.speed * seconds, distance - followGap);
+              const nx = q.x + vx / distance * step, nz = q.z + vz / distance * step;
+              if (this.walkable(nx, q.z)) q.x = nx;
+              if (this.walkable(q.x, nz)) q.z = nz;
+              e.root.rotation.y = Math.atan2(vx, vz);
+            }
+            const attacking = chase && Math.hypot(p.x - q.x, p.z - q.z) < 1.3 && !this.driving;
+            this.enemyAnimation(e, attacking ? 'Attack' : e.moving ? 'Walk' : 'Idle');
+            if (e.action) e.action.setEffectiveTimeScale(attacking ? 1 : e.moving ? .38 : 1);
+            if (attacking && this.damageCooldown <= 0) {
+              this.soundEffect(e.kind === 'bat' ? 'batAttack' : 'mechAttack', e.root.position); this.soundEffect('hurt');
+              this.health = Math.max(0, this.health - (e.kind === 'bat' ? 20 : 35));
+              this.damageCooldown = e.kind === 'bat' ? 2.5 : 1.8;
+              this.updateCombatStatus();
+              if (!this.health) {
+                this.dead = true;
+                this.soundEffect('death'); this.soundNotes([[196, 0, .4], [146.83, .4, .45], [65.41, .85, .8]]);
+                this.keys.clear(); this.touchKeys.clear();
+                this.attackButton.disabled = true; this.vehicleButton.disabled = true;
+                this.avatar.visible = true;
+                this.updateScore('ゲームオーバー · ⚙ → ↻ で再開');
+                break;
+              }
+            }
+          }
+        },
+
         tick(_time, delta) {
           if (!this.ready || !Number.isFinite(delta)) return;
           const seconds = Math.min(delta, 50) / 1000;
+          if (this.dead) { this.updateSound(seconds, false); this.animateAvatar(false, seconds); return; }
+          this.attackTimer = Math.max(0, this.attackTimer - seconds);
           this.moveTraffic(seconds);
           const down = (letter, arrow) => this.keys.has(letter) ||
             this.keys.has(arrow) || this.touchKeys.has(arrow);
@@ -881,8 +1316,9 @@
             // Move relative to the camera and turn the avatar in the direction of travel.
             this.camera.object3D.getWorldDirection(this.forward);
             this.forward.y = 0;
+            if (this.forward.lengthSq() < 1e-8) this.forward.set(Math.sin(this.avatar.rotation.y), 0, Math.cos(this.avatar.rotation.y));
             this.forward.normalize().negate();
-            const distance = 4.1 * seconds / Math.hypot(ahead, right);
+            const distance = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 6.5 : 4.1) * seconds / Math.hypot(ahead, right);
             const dx = ahead * this.forward.x - right * this.forward.z;
             const dz = ahead * this.forward.z + right * this.forward.x;
             const x = position.x + dx * distance;
@@ -895,6 +1331,9 @@
             this.avatar.rotation.y = Math.atan2(-dx, -dz);
           }
           this.animateAvatar(walking, seconds);
+          this.updateEnemies(seconds);
+          if (this.dead) { this.updateSound(seconds, false); return; }
+          this.updateSound(seconds, walking);
           this.updateFuel();
           this.updateVehiclePrompt();
 
@@ -903,9 +1342,9 @@
             const item = coin.object3D.position;
             if (Math.hypot(position.x - item.x, position.z - item.z) > 1.0) continue;
             coin.setAttribute('visible', false);
-            this.count += 1;
+            this.count += 1; this.soundEffect('coin');
             this.updateScore(this.count === this.coins.length
-              ? 'クリア！' : '');
+              ? (this.enemies.filter(e => e.kind === 'mech').every(e => e.dead) ? 'ゲームクリア！' : 'コイン獲得完了！敵も倒そう！') : '');
           }
         }
       });
@@ -922,24 +1361,24 @@
        Convertible: Poly by Google. CAR Model: Ignition Labs. -->
 
   <a-scene embedded coin-hunt renderer="colorManagement: true; antialias: true" background="color: #8597ba"
-    fog="type: linear; color: #8597ba; near: 22; far: 68">
+    fog="type: linear; color: #8597ba; near: 40; far: 95">
     <a-entity light="type: hemisphere; color: #e2efff; groundColor: #698797; intensity: 2.1"></a-entity>
     <a-entity light="type: directional; color: #ffe1c5; intensity: 1.28" position="-4 8 5"></a-entity>
     <a-plane position="0 -1.16 0" rotation="-90 0 0" width="200" height="200" color="#66859a"></a-plane>
     <a-entity id="roadside"></a-entity>
-    <a-entity id="gas-station" position="-5.5 -1.23 -28.15" scale="2 2 2"></a-entity>
+    <a-entity id="gas-station" position="-5.5 -2.030 -33.772" scale="3.3 3.3 3.3"></a-entity>
 
     <a-entity class="traffic-car" position="-5.2 0 -14.2">
-      <a-entity data-vehicle="convertible" data-length="2.34" rotation="0 90 0"></a-entity>
+      <a-entity data-vehicle="convertible" data-length="4.35" rotation="0 90 0"></a-entity>
     </a-entity>
     <a-entity class="traffic-car" position="-17.1 0 -14.2">
-      <a-entity data-vehicle="suv" data-length="2.34" rotation="0 90 0"></a-entity>
+      <a-entity data-vehicle="suv" data-length="4.6" rotation="0 90 0"></a-entity>
     </a-entity>
     <a-entity id="westbound" position="20 0 -16.65" rotation="0 180 0">
-      <a-entity data-vehicle="police" data-length="2.34" rotation="0 90 0"></a-entity>
+      <a-entity data-vehicle="police" data-length="4.35" rotation="0 90 0"></a-entity>
     </a-entity>
     <a-entity id="player-car" position="-2.25 0 -20.45" rotation="0 90 0">
-      <a-entity data-vehicle="sports" data-length="2.34" rotation="0 90 0"></a-entity>
+      <a-entity data-vehicle="sports" data-length="4.35" rotation="0 90 0"></a-entity>
       <a-entity id="drive-marker" position="0 1.06 0" animation="property: position; from: 0 1.06 0;
         to: 0 1.23 0; dur: 850; dir: alternate; loop: true; easing: easeInOutSine">
         <a-octahedron radius=".13" material="shader: flat; color: #a1ffde"></a-octahedron>
@@ -976,14 +1415,14 @@
     </a-entity>
     <a-mixin id="entry-line" geometry="primitive: box; width: .09; height: .012; depth: 3.15"
       material="shader: flat; color: #81e8d8"></a-mixin>
-    <a-entity mixin="entry-line" position="-3.50 .032 -23.95"></a-entity>
-    <a-entity mixin="entry-line" position="-1 .032 -23.95"></a-entity>
+    <a-entity mixin="entry-line" position="-2.200 0.032 -26.842"></a-entity>
+    <a-entity mixin="entry-line" position="1.925 0.032 -26.842"></a-entity>
     <a-mixin id="fuel-ring" geometry="primitive: ring; radiusInner: .69; radiusOuter: .78; segmentsTheta: 32"
       material="shader: flat; color: #65d6c8; side: double" rotation="-90 0 0"></a-mixin>
-    <a-entity class="pump-bay" data-pump="1" mixin="fuel-ring" position="-10.35 .033 -28.53"></a-entity>
-    <a-entity class="pump-bay" data-pump="2" mixin="fuel-ring" position="-8.02 .033 -28.53"></a-entity>
-    <a-entity class="pump-bay" data-pump="3" mixin="fuel-ring" position="-10.35 .033 -31.05"></a-entity>
-    <a-entity class="pump-bay" data-pump="4" mixin="fuel-ring" position="-8.02 .033 -31.05"></a-entity>
+    <a-entity class="pump-bay" data-pump="1" mixin="fuel-ring" position="-13.502 0.033 -34.400"></a-entity>
+    <a-entity class="pump-bay" data-pump="2" mixin="fuel-ring" position="-9.658 0.033 -34.400"></a-entity>
+    <a-entity class="pump-bay" data-pump="3" mixin="fuel-ring" position="-13.502 0.033 -38.558"></a-entity>
+    <a-entity class="pump-bay" data-pump="4" mixin="fuel-ring" position="-9.658 0.033 -38.558"></a-entity>
 
     <a-mixin id="gold" geometry="primitive: cylinder; radius: 0.29; height: 0.10; segmentsRadial: 24"
       material="color: #ffc738; metalness: 0.22; roughness: 0.35; emissive: #cf8010; emissiveIntensity: 0.28"
@@ -994,13 +1433,31 @@
     <a-entity class="coin" position="-9.25 1.2 -18.7">
       <a-entity mixin="spin"><a-entity mixin="gold"></a-entity></a-entity>
     </a-entity>
-    <a-entity class="coin" position="-9.15 1.2 -28.0">
+    <a-entity class="coin" position="-11.523 1.2 -33.525">
       <a-entity mixin="spin"><a-entity mixin="gold"></a-entity></a-entity>
     </a-entity>
     <a-entity class="coin" position="1.25 1.2 -19.25">
       <a-entity mixin="spin"><a-entity mixin="gold"></a-entity></a-entity>
     </a-entity>
 
+    <a-entity id="bat" position="-11 1.65 -26">
+      <a-entity id="bat-model"></a-entity>
+    </a-entity>
+    <a-ring position="-5 .045 -22" rotation="-90 0 0" radius-inner="3.43" radius-outer="3.5"
+      material="shader: flat; color: #ff6555; opacity: .8; transparent: true; side: double"
+      segments-theta="80"></a-ring>
+    <a-entity id="mech" position="-5 0 -22">
+      <a-entity id="mech-model"></a-entity>
+      <a-entity id="mech-fallback">
+        <a-box position="0 1.35 0" width=".85" height=".8" depth=".55" color="#506477"></a-box>
+        <a-box position="0 1.98 0" width=".55" height=".4" depth=".5" color="#293c50"></a-box>
+        <a-box position="0 2.02 .26" width=".38" height=".09" depth=".04" color="#ff584b"></a-box>
+        <a-box position="-.57 1.3 0" width=".23" height=".85" depth=".28" color="#768b98"></a-box>
+        <a-box position=".57 1.3 0" width=".23" height=".85" depth=".28" color="#768b98"></a-box>
+        <a-box position="-.23 .45 0" width=".32" height=".9" depth=".4" color="#405566"></a-box>
+        <a-box position=".23 .45 0" width=".32" height=".9" depth=".4" color="#405566"></a-box>
+      </a-entity>
+    </a-entity>
     <a-entity id="player" position="-7 0 -18.65">
       <a-entity id="avatar">
         <a-circle rotation="-90 0 0" position="0 .026 0" radius=".42"
